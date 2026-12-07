@@ -27,7 +27,8 @@ export const graphStyles: Record<string, CSSProperties> = {
     flexShrink: 0,
     position: 'relative',
     zIndex: 20,
-    overflowY: 'auto',
+    // The panel inside scrolls its own body, so the header and the view switcher stay put.
+    overflow: 'hidden',
     background: '#0b0f18',
     borderRight: '1px solid #1e2a3d',
   },

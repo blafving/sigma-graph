@@ -30,10 +30,8 @@ function NodeListBase({
 
   return (
     <div style={{
-      width: 280,
+      width: '100%',
       flexShrink: 0,
-      background: '#0a0a14',
-      borderRight: '2px solid #1e3a5f',
       overflowY: 'auto',
       fontSize: 13,
       fontFamily: 'sans-serif',

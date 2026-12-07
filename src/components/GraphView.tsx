@@ -21,7 +21,7 @@ import { DetailPanel } from './DetailPanel';
 import { FilterBar } from './FilterBar';
 import { GraphUiContext } from '../GraphUiContext';
 import type { GraphNodeDetail } from '../GraphUiContext';
-import { NodeList } from './NodeList';
+import { LeftSidebar } from './LeftSidebar';
 import { SettingsCog } from './SettingsPanel';
 import { StatsBar } from './StatsBar';
 import { graphStyles as styles } from './graphStyles';
@@ -193,15 +193,17 @@ export function GraphView() {
 
         <div style={styles.middleRow}>
           <div style={styles.leftSidebar}>
-            <NodeList
+            <LeftSidebar
               graph={graph}
               allTypes={allGroups}
               visibleTypes={visibleGroups}
               visibleTypeCounts={groupTotals.size ? groupTotals : stats.groups}
               onToggleType={toggleType}
               searchQuery={searchQuery}
+              onSearchChange={setSearchQuery}
               selectedNode={selectedNode}
               onNodeClick={({ node }) => openNode(node)}
+              revision={revision}
             />
           </div>
 
