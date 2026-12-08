@@ -31,6 +31,13 @@ const RETIRED_API = 'run.app';
 // code that could answer it.
 const SERVER_ONLY = ['vault-api', 'note_edit.py', 'child_process', 'node:fs', 'execFile'];
 
+// The dev-only client paths. `/api/graph/full` serves the UNFILTERED graph -- the business
+// layer the publish policy withholds -- so a build that could ask for it is a build one
+// misconfigured host away from showing it. These sit behind `import.meta.env.DEV`, which is
+// replaced at build time, so the branch should be eliminated entirely rather than merely
+// unreachable. EventSource is here for the same reason: nothing on the published site streams.
+const DEV_ONLY = ['api/graph/full', 'api/events', 'api/rebuild', 'EventSource'];
+
 const failures = [];
 const check = (name, ok, detail = '') => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  ${detail}` : ''}`);
@@ -282,14 +289,21 @@ try {
     /* no dist yet; the check below will say so */
   }
   const leaked = [];
+  const devLeaked = [];
   for (const f of distFiles.filter((f) => /\.(js|css|html)$/.test(f))) {
     const text = readFileSync(f, 'utf8');
     for (const needle of SERVER_ONLY) {
       if (text.includes(needle)) leaked.push(`${needle} in ${f.split('/').pop()}`);
     }
+    for (const needle of DEV_ONLY) {
+      if (text.includes(needle)) devLeaked.push(`${needle} in ${f.split('/').pop()}`);
+    }
   }
   check('no server-side vault code in the build', distFiles.length > 0 && leaked.length === 0,
     distFiles.length === 0 ? 'dist/ not found -- run npm run build' : leaked.join(', '));
+
+  check('the unfiltered-graph route is compiled out of the build',
+    distFiles.length > 0 && devLeaked.length === 0, devLeaked.join(', '));
 
   // Second: the served site answers /api/health with the SPA shell, not JSON, which is what
   // keeps the app in read-only mode. A JSON answer here would mean something is serving the

@@ -18,11 +18,9 @@ interface DetailPanelProps {
   onClose: () => void;
   /** Every note name in the graph, so the editor's link pickers only offer real notes. */
   noteNames?: string[];
-  /** Called after a successful write, so the caller can rebuild the graph. */
-  onEdited?: () => void;
 }
 
-function DetailPanelBase({ node, onClose, noteNames = [], onEdited }: DetailPanelProps) {
+function DetailPanelBase({ node, onClose, noteNames = [] }: DetailPanelProps) {
   const hasNode = node !== null;
   const { status } = useVaultStatus();
   const [editing, setEditing] = useState(false);
@@ -33,15 +31,15 @@ function DetailPanelBase({ node, onClose, noteNames = [], onEdited }: DetailPane
   const filePath = typeof node?.properties?.file_path === 'string' ? node.properties.file_path : '';
   const canEdit = status.editable && !!filePath;
 
-  const handleSaved = useCallback((r: SaveResult) => {
-    setResult(r);
-    if (r.ok) onEdited?.();
-  }, [onEdited]);
+  // The map does not refresh from here. A save is on disk in milliseconds but the graph it
+  // belongs to takes about seven seconds to rebuild, so GraphView listens for the server's
+  // `graph` event instead and reloads when a new build actually exists.
+  const handleSaved = useCallback((r: SaveResult) => setResult(r), []);
 
   if (editing && filePath) {
     // Not styles.container: that scrolls, and inside a scrolling box the editor's height:100%
-    // has nothing to resolve against, so its footer -- the Save button -- lands below the
-    // viewport with no way to reach it.
+    // has nothing to resolve against, so its footer -- the save status and the commit
+    // controls -- lands below the viewport with no way to reach it.
     return (
       <div style={styles.editorContainer}>
         <NoteEditor

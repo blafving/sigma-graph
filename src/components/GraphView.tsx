@@ -9,12 +9,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SigmaContainer } from '@react-sigma/core';
 import type { Settings as SigmaSettings } from 'sigma/settings';
-import { fetchNode } from '../lib/api-client';
+import { fetchNode, invalidateGraph } from '../lib/api-client';
 import type { GraphQuery } from '../lib/api-client';
 import { createLabelPainters } from '../lib/labelPainters';
 import { toPanelDetail } from '../lib/detail';
 import { useBackendStatus } from '../hooks/useBackendStatus';
 import { useGraphData } from '../hooks/useGraphData';
+import { useVaultEvents } from '../hooks/useVaultEvents';
 import { CanvasLayer } from './GraphCanvas';
 import type { FocusRef } from './GraphCanvas';
 import { DetailPanel } from './DetailPanel';
@@ -54,6 +55,17 @@ export function GraphView() {
   }, [allGroups, visibleGroups]);
 
   const { graph, stats, loading, error, revision, reload } = useGraphData(query);
+
+  // An edit is written and committed in milliseconds, but the graph it belongs to takes about
+  // seven seconds to rebuild, so the map cannot refresh on the save itself. The dev server
+  // pushes a `graph` event when a new build is ready; the cached copy is dropped and the map
+  // reloads then. Positions are carried over from the previous build, so nothing jumps.
+  // Outside `vite dev` this hook does nothing at all.
+  const onGraphRebuilt = useCallback(() => {
+    invalidateGraph();
+    reload();
+  }, [reload]);
+  useVaultEvents({ onGraph: onGraphRebuilt });
 
   const noteNames = useMemo(() => {
     const out: string[] = [];
@@ -253,7 +265,6 @@ export function GraphView() {
               node={selectedNode}
               onClose={closeDetail}
               noteNames={noteNames}
-              onEdited={reload}
             />
           </div>
         </div>

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 /**
- * Edit one note's frontmatter and body.
+ * Edit one note's frontmatter and body, saving as you go.
  *
  * It edits a FILE, and says which file at the top. That is not decoration: the audit counts
  * 137 uids claimed by more than one note, and the importer folds 165 files into an existing
@@ -11,7 +11,15 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
  * as a rewritten file. The server applies them with the pipeline's own YAML parser, so three
  * standing defect classes are unrepresentable from here: unquoted [[wikilinks]] in YAML,
  * `tags: a, b, c` collapsing to a single tag, and a list entry split on its own comma.
+ *
+ * There is no Save button. Keystrokes land in local state immediately and the diff against
+ * what the server last confirmed is flushed every five seconds while it is non-empty. The
+ * timer is a throttle, not a debounce: it is not reset by further typing, so a long edit
+ * saves steadily instead of only when you stop. Each flush is a write and a commit; the
+ * server groups a sitting's worth of them into one commit by amending.
  */
+
+const SAVE_EVERY_MS = 5000;
 
 interface Schema {
   relationFields: Record<string, string>;
@@ -24,12 +32,30 @@ interface Note {
   body: string;
 }
 
+export interface CommitInfo {
+  committed: boolean;
+  sha?: string;
+  subject?: string;
+  reason?: string;
+  amended?: boolean;
+  files?: number;
+  saves?: number;
+}
+
+export interface SessionInfo {
+  active: boolean;
+  sha?: string | null;
+  files?: string[];
+  saves?: number;
+}
+
 export interface SaveResult {
   ok: boolean;
   error?: string;
   changes?: string[];
   warnings?: string[];
-  commit?: { committed: boolean; sha?: string; subject?: string; reason?: string };
+  commit?: CommitInfo;
+  session?: SessionInfo;
 }
 
 interface Props {
@@ -71,17 +97,31 @@ function diffOps(from: Note, to: Draft, listFields: Set<string>) {
   return ops;
 }
 
+function sinceLabel(at: number): string {
+  const s = Math.round((Date.now() - at) / 1000);
+  if (s < 5) return 'just now';
+  if (s < 60) return `${s}s ago`;
+  return `${Math.round(s / 60)}m ago`;
+}
+
 export function NoteEditor({ filePath, noteNames, onClose, onSaved }: Props) {
   const [note, setNote] = useState<Note | null>(null);
   const [schema, setSchema] = useState<Schema | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Status is derived from these three plus the live diff, never stored as a fourth copy:
+  // storing "unsaved" would mean writing state from the effect that watches the diff.
   const [saving, setSaving] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [lastSave, setLastSave] = useState<{ at: number; commit?: CommitInfo } | null>(null);
+  const [session, setSession] = useState<SessionInfo | null>(null);
   const [adding, setAdding] = useState<Record<string, string>>({});
   // A field where the typed value matches no note. Holding it here rather than adding it is
   // what stops the link picker quietly minting stubs: a <datalist> only suggests, it does not
   // restrict, so typing a name that does not exist would otherwise create a node.
   const [unknown, setUnknown] = useState<Record<string, string>>({});
+  // Re-render once a second only so "saved 12s ago" stays true.
+  const [, tick] = useState(0);
 
   // No reset here: DetailPanel mounts this with `key={filePath}`, so a different file is a
   // different component instance and starts clean. Clearing state synchronously in the effect
@@ -119,23 +159,135 @@ export function NoteEditor({ filePath, noteNames, onClose, onSaved }: Props) {
     [note, draft, listFields],
   );
 
-  const save = useCallback(async () => {
-    if (!draft || ops.length === 0) return;
+  // The flush reads through refs so it does not have to be rebuilt on every keystroke, which
+  // would reschedule the timer and mean a fast typist never reaches a save.
+  const noteRef = useRef<Note | null>(null);
+  const draftRef = useRef<Draft | null>(null);
+  const listRef = useRef(listFields);
+  useEffect(() => {
+    noteRef.current = note;
+    draftRef.current = draft;
+    listRef.current = listFields;
+  }, [note, draft, listFields]);
+
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inFlight = useRef(false);
+
+  const flush = useCallback(async () => {
+    const n = noteRef.current;
+    const d = draftRef.current;
+    if (!n || !d) return;
+
+    const pending = diffOps(n, d, listRef.current);
+    if (pending.length === 0) return;
+    // Never two writes to one note at once: the second would diff against a stale base and
+    // re-send operations already applied. Anything typed during this request changes `ops`,
+    // which schedules the next tick, so the skipped save happens five seconds later rather
+    // than being lost.
+    if (inFlight.current) return;
+
+    inFlight.current = true;
     setSaving(true);
+    // What is being sent. Anything typed during the request must stay dirty afterwards, so
+    // the new base is this snapshot and not whatever the draft has become by the time the
+    // response lands.
+    const sent = d;
     try {
-      const r = await fetch('/api/note', {
+      const r: SaveResult & { frontmatter?: Record<string, unknown> } = await fetch('/api/note', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: filePath, ops }),
+        body: JSON.stringify({ path: filePath, ops: pending }),
       }).then((x) => x.json());
-      if (r.ok) setNote({ frontmatter: r.frontmatter, body: draft.body });
+
+      if (!r.ok) {
+        setFailure(r.error || 'the save was refused');
+      } else {
+        const saved = r.frontmatter ?? n.frontmatter;
+        setNote({ frontmatter: saved, body: sent.body });
+        // Adopt what the server changed on its own -- it bumps `updated`, and it repairs a
+        // malformed list -- but only for fields the draft still shows exactly as sent, so an
+        // edit made during the request is not overwritten by the response to the one before
+        // it. Without this the next diff reads the server's own bump as a user edit and tries
+        // to set `updated` back to the value loaded with the page.
+        setDraft((d) => {
+          if (!d) return d;
+          const fm = { ...d.fm };
+          for (const [k, v] of Object.entries(saved)) {
+            if (JSON.stringify(fm[k]) === JSON.stringify(sent.fm[k])) fm[k] = v;
+          }
+          return { ...d, fm };
+        });
+        setFailure(null);
+        setLastSave({ at: Date.now(), commit: r.commit });
+        if (r.session) setSession(r.session);
+      }
       onSaved(r);
     } catch (e) {
-      onSaved({ ok: false, error: e instanceof Error ? e.message : String(e) });
+      const message = e instanceof Error ? e.message : String(e);
+      setFailure(message);
+      onSaved({ ok: false, error: message });
     } finally {
+      inFlight.current = false;
       setSaving(false);
     }
-  }, [draft, ops, filePath, onSaved]);
+  }, [filePath, onSaved]);
+
+  // Throttle, not debounce: an already-scheduled save is left to fire. No setState here --
+  // the status is derived from `ops`, so watching the diff does not also write state.
+  useEffect(() => {
+    if (ops.length === 0) return;
+    if (timer.current !== null) return;
+    timer.current = setTimeout(() => {
+      timer.current = null;
+      void flush();
+    }, SAVE_EVERY_MS);
+  }, [ops, flush]);
+
+  useEffect(() => {
+    const id = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  /**
+   * Last-ditch save for a closing tab or an unmounting panel.
+   *
+   * `keepalive` lets the request outlive the page, which a normal fetch does not. There is no
+   * response to read and nothing to retry: the alternative is losing up to five seconds of
+   * typing, so a best effort is the right trade.
+   */
+  const flushBeacon = useCallback(() => {
+    const n = noteRef.current;
+    const d = draftRef.current;
+    if (!n || !d) return;
+    const pending = diffOps(n, d, listRef.current);
+    if (pending.length === 0) return;
+    try {
+      void fetch('/api/note', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: filePath, ops: pending }),
+        keepalive: true,
+      });
+    } catch { /* the page is going away; nothing useful left to do */ }
+  }, [filePath]);
+
+  useEffect(() => {
+    const onHide = () => flushBeacon();
+    window.addEventListener('beforeunload', onHide);
+    return () => {
+      window.removeEventListener('beforeunload', onHide);
+      if (timer.current !== null) clearTimeout(timer.current);
+      flushBeacon();
+    };
+  }, [flushBeacon]);
+
+  const endSession = useCallback(async () => {
+    await flush();
+    try {
+      await fetch('/api/session', { method: 'DELETE' });
+      setSession({ active: false });
+    } catch { /* nothing to show; the next save just starts a new commit */ }
+  }, [flush]);
 
   if (error) return <div style={s.err}>{error}</div>;
   if (!note || !draft) return <div style={s.muted}>Loading {filePath}…</div>;
@@ -161,6 +313,26 @@ export function NoteEditor({ filePath, noteNames, onClose, onSaved }: Props) {
     commitValue(field, v);
   };
 
+  const status = (() => {
+    if (saving) return { text: 'Saving…', tone: s.statusBusy };
+    if (failure) return { text: `Not saved: ${failure}`, tone: s.statusBad };
+    if (ops.length) {
+      return {
+        text: `${ops.length} unsaved change${ops.length === 1 ? '' : 's'}`,
+        tone: s.statusBusy,
+      };
+    }
+    if (lastSave) {
+      return {
+        text: lastSave.commit?.committed
+          ? `Saved ${sinceLabel(lastSave.at)} · ${lastSave.commit.sha}`
+          : `Saved to disk ${sinceLabel(lastSave.at)}${lastSave.commit?.reason ? ' · not committed' : ''}`,
+        tone: s.statusGood,
+      };
+    }
+    return { text: 'All changes saved', tone: s.statusIdle };
+  })();
+
   return (
     <div style={s.wrap}>
       <div style={s.head}>
@@ -168,7 +340,7 @@ export function NoteEditor({ filePath, noteNames, onClose, onSaved }: Props) {
           <div style={s.label}>EDITING FILE</div>
           <div style={s.path} title={filePath}>{filePath}</div>
         </div>
-        <button style={s.close} onClick={onClose} title="Stop editing">✕</button>
+        <button style={s.close} onClick={() => { void flush(); onClose(); }} title="Stop editing">✕</button>
       </div>
 
       <div style={s.body}>
@@ -250,16 +422,27 @@ export function NoteEditor({ filePath, noteNames, onClose, onSaved }: Props) {
       </div>
 
       <div style={s.foot}>
-        <span style={s.opCount}>
-          {ops.length === 0 ? 'no changes' : `${ops.length} change${ops.length === 1 ? '' : 's'}`}
-        </span>
-        <button
-          style={{ ...s.save, opacity: ops.length === 0 || saving ? 0.4 : 1 }}
-          disabled={ops.length === 0 || saving}
-          onClick={save}
-        >
-          {saving ? 'Saving…' : 'Save & commit'}
-        </button>
+        <div style={s.footLeft}>
+          <span style={{ ...s.status, ...status.tone }}>{status.text}</span>
+          {session?.active && (
+            <span style={s.session} title={(session.files || []).join('\n')}>
+              this commit: {session.files?.length ?? 0} note{(session.files?.length ?? 0) === 1 ? '' : 's'}
+              {session.saves ? `, ${session.saves} saves` : ''}
+            </span>
+          )}
+        </div>
+        <div style={s.footRight}>
+          {(ops.length > 0 || failure) && !saving && (
+            <button style={s.now} onClick={() => void flush()}>
+              {failure ? 'Retry' : 'Save now'}
+            </button>
+          )}
+          {session?.active && (
+            <button style={s.newCommit} onClick={() => void endSession()} title="Later edits start a new commit">
+              Start a new commit
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -297,14 +480,25 @@ const s: Record<string, React.CSSProperties> = {
     fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', lineHeight: 1.5, resize: 'vertical',
   },
   foot: {
-    display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+    display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8,
     padding: '8px 12px', borderTop: '1px solid #1e3a5f', flexShrink: 0,
   },
-  opCount: { fontSize: 11, color: '#64758f' },
-  save: {
-    padding: '5px 12px', fontSize: 12, fontWeight: 600, borderRadius: 4,
+  footLeft: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 },
+  footRight: { display: 'flex', gap: 6, flexShrink: 0 },
+  status: { fontSize: 11, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
+  statusIdle: { color: '#64758f' },
+  statusBusy: { color: '#c9a227' },
+  statusGood: { color: '#5a9e6f' },
+  statusBad: { color: '#c0607a' },
+  session: { fontSize: 9, color: '#5b6d88' },
+  now: {
+    padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 4,
     background: '#1f4f85', border: '1px solid #3d6ea8', color: '#fff', cursor: 'pointer',
     fontFamily: 'inherit',
+  },
+  newCommit: {
+    padding: '4px 8px', fontSize: 10, borderRadius: 4, background: 'none',
+    border: '1px solid #2a3b55', color: '#7d8ea8', cursor: 'pointer', fontFamily: 'inherit',
   },
   unknown: {
     marginTop: 4, padding: '4px 6px', fontSize: 10, lineHeight: 1.5,

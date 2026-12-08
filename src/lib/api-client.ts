@@ -8,8 +8,17 @@
  */
 import { queryGraph, queryNode, querySearch, type GraphData } from './graph-store.ts';
 
-/** Where the published graph lives, relative to the app. Exposed as `__kg.api` for the gate. */
-export const API_BASE: string = `${import.meta.env.BASE_URL}data/graph.json`;
+/**
+ * Where the graph comes from. Exposed as `__kg.api` for the gate.
+ *
+ * In `vite dev` it is the unfiltered graph the write path builds, so the business layer is
+ * editable and a save is visible on the map. `import.meta.env.DEV` is replaced at build time,
+ * so a production bundle contains the published path and no trace of the other branch -- the
+ * gate asserts exactly that.
+ */
+export const API_BASE: string = import.meta.env.DEV
+  ? '/api/graph/full'
+  : `${import.meta.env.BASE_URL}data/graph.json`;
 
 export interface V2Node {
   id: string;
@@ -130,6 +139,17 @@ export async function fetchGraph(q: GraphQuery = {}, signal?: AbortSignal): Prom
   const data = await loadData();
   throwIfAborted(signal);
   return queryGraph(data, { ...q, limit: q.limit ?? 20000 });
+}
+
+/**
+ * Forget the cached graph so the next call refetches it.
+ *
+ * An edit changes the vault, the server rebuilds, and the page has to be told that what it
+ * is holding is stale. Without this, `loadData` would hand out the graph from page load for
+ * the rest of the session and a save would never appear on the map.
+ */
+export function invalidateGraph(): void {
+  loading = null;
 }
 
 /** One node plus its typed, directed neighbourhood. */
