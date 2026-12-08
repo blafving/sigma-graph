@@ -1,4 +1,7 @@
-import { memo } from 'react';
+import { memo, useCallback, useState } from 'react';
+import { NoteEditor, type SaveResult } from './NoteEditor';
+import { useVaultStatus } from '../hooks/useVaultStatus';
+
 interface DetailPanelProps {
   node: {
     id: string;
@@ -13,10 +16,44 @@ interface DetailPanelProps {
     }>;
   } | null;
   onClose: () => void;
+  /** Every note name in the graph, so the editor's link pickers only offer real notes. */
+  noteNames?: string[];
+  /** Called after a successful write, so the caller can rebuild the graph. */
+  onEdited?: () => void;
 }
 
-function DetailPanelBase({ node, onClose }: DetailPanelProps) {
+function DetailPanelBase({ node, onClose, noteNames = [], onEdited }: DetailPanelProps) {
   const hasNode = node !== null;
+  const { status } = useVaultStatus();
+  const [editing, setEditing] = useState(false);
+  const [result, setResult] = useState<SaveResult | null>(null);
+
+  // A node can be backed by several files, and a stub by none. Only a node that names one
+  // file is editable, and the editor shows which file that is.
+  const filePath = typeof node?.properties?.file_path === 'string' ? node.properties.file_path : '';
+  const canEdit = status.editable && !!filePath;
+
+  const handleSaved = useCallback((r: SaveResult) => {
+    setResult(r);
+    if (r.ok) onEdited?.();
+  }, [onEdited]);
+
+  if (editing && filePath) {
+    // Not styles.container: that scrolls, and inside a scrolling box the editor's height:100%
+    // has nothing to resolve against, so its footer -- the Save button -- lands below the
+    // viewport with no way to reach it.
+    return (
+      <div style={styles.editorContainer}>
+        <NoteEditor
+          key={filePath}
+          filePath={filePath}
+          noteNames={noteNames}
+          onClose={() => setEditing(false)}
+          onSaved={handleSaved}
+        />
+      </div>
+    );
+  }
 
   return (
     <div style={styles.container}>
@@ -37,6 +74,45 @@ function DetailPanelBase({ node, onClose }: DetailPanelProps) {
           </button>
         )}
       </div>
+
+      {hasNode && (
+        <div style={styles.editBar}>
+          {canEdit ? (
+            <>
+              <button style={styles.editBtn} onClick={() => { setResult(null); setEditing(true); }}>
+                Edit note
+              </button>
+              <span style={styles.filePath} title={filePath}>{filePath}</span>
+            </>
+          ) : (
+            <span style={styles.readOnly}>
+              {!status.editable
+                ? 'read-only'
+                : 'no file behind this node'}
+            </span>
+          )}
+        </div>
+      )}
+
+      {result && (
+        <div style={styles.result}>
+          {!result.ok ? (
+            <span style={styles.bad}>{result.error}</span>
+          ) : (
+            <>
+              <div style={styles.good}>Saved: {(result.changes || []).join(', ') || 'no change'}</div>
+              {result.commit?.committed ? (
+                <div style={styles.note}>committed {result.commit.sha}</div>
+              ) : result.commit ? (
+                <div style={styles.warn}>not committed — {result.commit.reason}</div>
+              ) : null}
+              {(result.warnings || []).map((w) => (
+                <div key={w} style={styles.warn}>{w}</div>
+              ))}
+            </>
+          )}
+        </div>
+      )}
 
       {/* Properties */}
       <div style={styles.section}>
@@ -95,6 +171,16 @@ const styles: Record<string, React.CSSProperties> = {
     flexShrink: 0,
     overflowY: 'auto',
   },
+  editorContainer: {
+    width: 300,
+    background: '#070b14',
+    borderLeft: '2px solid #1e3a5f',
+    display: 'flex',
+    flexDirection: 'column',
+    flexShrink: 0,
+    overflow: 'hidden',
+    minHeight: 0,
+  },
   header: {
     display: 'flex',
     justifyContent: 'space-between',
@@ -125,6 +211,38 @@ const styles: Record<string, React.CSSProperties> = {
     padding: '12px',
     borderBottom: '1px solid #222',
   },
+  editBar: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    padding: '8px 12px',
+    borderBottom: '1px solid #222',
+  },
+  editBtn: {
+    padding: '3px 10px',
+    fontSize: 11,
+    fontWeight: 600,
+    borderRadius: 4,
+    background: '#1f4f85',
+    border: '1px solid #3d6ea8',
+    color: '#fff',
+    cursor: 'pointer',
+    fontFamily: 'inherit',
+    flexShrink: 0,
+  },
+  filePath: {
+    fontSize: 10,
+    color: '#5b6d88',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  },
+  readOnly: { fontSize: 10, color: '#5b6d88', fontStyle: 'italic' },
+  result: { padding: '8px 12px', borderBottom: '1px solid #222', fontSize: 11 },
+  good: { color: '#6fb98f' },
+  bad: { color: '#c0607a' },
+  warn: { color: '#c9a227', marginTop: 2 },
+  note: { color: '#64758f', marginTop: 2 },
   sectionTitle: {
     fontSize: 10,
     fontWeight: 700,

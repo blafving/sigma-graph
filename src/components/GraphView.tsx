@@ -55,6 +55,15 @@ export function GraphView() {
 
   const { graph, stats, loading, error, revision, reload } = useGraphData(query);
 
+  const noteNames = useMemo(() => {
+    const out: string[] = [];
+    graph.forEachNode((_id, a) => {
+      if (!a.stub) out.push(String(a.label));
+    });
+    return out.sort((a, b) => a.localeCompare(b));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [graph, revision]);
+
   useEffect(() => {
     if (stats.groups.size === 0) return;
     setAllGroups((prev) => (prev.size ? prev : new Set(stats.groups.keys())));
@@ -240,7 +249,12 @@ export function GraphView() {
           </div>
 
           <div style={styles.rightSidebar}>
-            <DetailPanel node={selectedNode} onClose={closeDetail} />
+            <DetailPanel
+              node={selectedNode}
+              onClose={closeDetail}
+              noteNames={noteNames}
+              onEdited={reload}
+            />
           </div>
         </div>
       </div>

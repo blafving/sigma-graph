@@ -142,6 +142,13 @@ export function vaultApi(): Plugin {
 
           if (!ready) return json(res, 503, { ok: false, error: 'no vault configured' });
 
+          if (url.pathname === '/api/schema') {
+            // Which fields are relations comes from vault_import's own REL_RULES, so the
+            // editor's link pickers cannot drift from what the importer turns into edges.
+            const r = await run(paths.python, [script, 'schema', '--vault', paths.vault]);
+            return json(res, r.code === 0 ? 200 : 500, JSON.parse(r.stdout || '{"ok":false}'));
+          }
+
           if (url.pathname === '/api/note' && req.method === 'GET') {
             const rel = url.searchParams.get('path') || '';
             const r = await run(paths.python, [script, 'read', '--vault', paths.vault, '--path', rel]);
