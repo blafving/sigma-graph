@@ -13,7 +13,7 @@
  * Overrides: KG_URL (default http://127.0.0.1:4173/).
  */
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
@@ -24,6 +24,12 @@ const APP = process.env.KG_URL || `http://127.0.0.1:${PORT}/`;
 const DATA = 'data/graph.json';
 // The Cloud Run API the explorer used before the graph became a published file.
 const RETIRED_API = 'run.app';
+// Node-side things that must never reach a build. The vault write path is a Vite plugin with
+// `apply: 'serve'`, so a build cannot contain it -- and this is what proves that stayed true.
+// Deliberately NOT the string '/api/': the client asks for /api/health on any host, and on the
+// deployed site that question is simply answered with the SPA shell. What must be absent is the
+// code that could answer it.
+const SERVER_ONLY = ['vault-api', 'note_edit.py', 'child_process', 'node:fs', 'execFile'];
 
 const failures = [];
 const check = (name, ok, detail = '') => {
@@ -259,6 +265,45 @@ try {
   await sleep(6000);
   const restored = await page.evaluate(() => ({ order: window.__kg.sigma.getGraph().order, size: window.__kg.sigma.getGraph().size }));
   check('restoring the group returns the full map', restored.order === expect.nodes && restored.size === expect.edges, `${restored.order}/${restored.size}`);
+
+  // ---- the write path is local-only ------------------------------------------
+  // Two separate properties. First: no server code in the bundle.
+  const distFiles = [];
+  const walk = (dir) => {
+    for (const name of readdirSync(dir)) {
+      const full = resolve(dir, name);
+      if (statSync(full).isDirectory()) walk(full);
+      else distFiles.push(full);
+    }
+  };
+  try {
+    walk(resolve(dirname(fileURLToPath(import.meta.url)), '../dist'));
+  } catch {
+    /* no dist yet; the check below will say so */
+  }
+  const leaked = [];
+  for (const f of distFiles.filter((f) => /\.(js|css|html)$/.test(f))) {
+    const text = readFileSync(f, 'utf8');
+    for (const needle of SERVER_ONLY) {
+      if (text.includes(needle)) leaked.push(`${needle} in ${f.split('/').pop()}`);
+    }
+  }
+  check('no server-side vault code in the build', distFiles.length > 0 && leaked.length === 0,
+    distFiles.length === 0 ? 'dist/ not found -- run npm run build' : leaked.join(', '));
+
+  // Second: the served site answers /api/health with the SPA shell, not JSON, which is what
+  // keeps the app in read-only mode. A JSON answer here would mean something is serving the
+  // write path in production.
+  const health = await page.evaluate(async (base) => {
+    try {
+      const r = await fetch(new URL('api/health', base).toString());
+      return { status: r.status, type: r.headers.get('content-type') || '' };
+    } catch (e) {
+      return { status: 0, type: `fetch failed: ${e}` };
+    }
+  }, APP);
+  check('the served site exposes no vault API', !health.type.includes('application/json'),
+    `/api/health -> ${health.status} ${health.type}`);
 
   check('no React update-depth error', !errors.some((e) => /Maximum update depth/i.test(e)));
   check('zero console errors', errors.length === 0, errors.slice(0, 3).join(' | '));

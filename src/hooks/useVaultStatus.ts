@@ -20,6 +20,10 @@ export interface VaultStatus {
 
 /** Ask the server, and return what it said. No state, so it is safe to call anywhere. */
 async function probe(): Promise<VaultStatus> {
+  // Never even ask in a build. import.meta.env.DEV is replaced at build time, so this whole
+  // function collapses to `return { editable: false }` in the bundle -- no request, and so no
+  // 404 logged on every page load of the deployed site, which is what the gate caught.
+  if (!import.meta.env.DEV) return { editable: false };
   try {
     const r = await fetch('/api/health', { headers: { Accept: 'application/json' } });
     if (!r.ok) return { editable: false };
