@@ -42,6 +42,40 @@ export function focusNode(
   return true;
 }
 
+/**
+ * Camera ratio that frames a circle of `radius` graph units around a node.
+ *
+ * Ratio is not in graph units, and the conversion depends on sigma's private normalisation, so
+ * this measures it: a point one radius away from the node is projected to the viewport at the
+ * current ratio, and pixels scale with 1/ratio. `fill` is the share of the stage's shorter half
+ * the ring should take up.
+ *
+ * Returns null when the node is not rendered, so the caller can keep its own default.
+ */
+export function ratioForRadius(
+  sigma: Sigma,
+  nodeKey: string,
+  radius: number,
+  fill = 0.78,
+): number | null {
+  const graph = sigma.getGraph();
+  if (!graph.hasNode(nodeKey) || !(radius > 0)) return null;
+  const x = graph.getNodeAttribute(nodeKey, 'x') as number;
+  const y = graph.getNodeAttribute(nodeKey, 'y') as number;
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  const centre = sigma.graphToViewport({ x, y });
+  const edge = sigma.graphToViewport({ x: x + radius, y });
+  const pixels = Math.hypot(edge.x - centre.x, edge.y - centre.y);
+  if (!(pixels > 0)) return null;
+  const container = sigma.getContainer();
+  const wanted = (Math.min(container.clientWidth, container.clientHeight) / 2) * fill;
+  const ratio = sigma.getCamera().getState().ratio * (pixels / wanted);
+  if (!Number.isFinite(ratio) || ratio <= 0) return null;
+  // Floors and ceilings: closer than 0.02 is inside a single node, wider than 1 is further out
+  // than the whole map, and neither is a view of a neighbourhood.
+  return Math.min(1, Math.max(0.02, ratio));
+}
+
 /** Fit the whole graph. */
 export function fitView(sigma: Sigma, duration = DEFAULT_DURATION): void {
   sigma.getCamera().animatedReset({ duration });

@@ -1,18 +1,26 @@
 /**
  * Settings: the cog in the top-right corner of the explorer and the dialog it opens.
  *
- * One section for now - the model audit that `app/audit_model.py` publishes as
- * `data/audit.json` at publish time. The dialog is mounted only while open, so the audit is
- * never fetched for a page view that does not ask for it.
+ * Two sections: the model audit that `app/audit_model.py` publishes as `data/audit.json` at
+ * publish time, and the focus physics, whose four forces are worth a knob because the right
+ * spacing depends on the map you are reading. The dialog is mounted only while open, so the
+ * audit is never fetched for a page view that does not ask for it.
  */
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { fetchAudit, type AuditReport } from '../lib/audit';
+import {
+  DEFAULT_SETTINGS,
+  resetPhysicsSettings,
+  setPhysicsSettings,
+  usePhysicsSettings,
+} from '../lib/physics-settings';
 
-type SectionId = 'audit';
+type SectionId = 'audit' | 'physics';
 
 const SECTIONS: Array<{ id: SectionId; label: string; hint: string }> = [
   { id: 'audit', label: 'Graph audit', hint: 'what the published data can answer' },
+  { id: 'physics', label: 'Physics', hint: 'how a selected node gathers its neighbours' },
 ];
 
 const num = (n: number) => n.toLocaleString('en-US');
@@ -75,7 +83,10 @@ export function SettingsCog() {
                   </button>
                 ))}
               </nav>
-              <div style={styles.content}>{section === 'audit' ? <GraphAudit /> : null}</div>
+              <div style={styles.content}>
+                {section === 'audit' ? <GraphAudit /> : null}
+                {section === 'physics' ? <PhysicsControls /> : null}
+              </div>
             </div>
           </div>
         </div>,
@@ -223,6 +234,137 @@ function GraphAudit() {
       <Card title="Connectivity">
         <Metric label="non-stub notes with no edge" value={num(audit.connectivity.isolated_notes)} />
       </Card>
+    </div>
+  );
+}
+
+/**
+ * The focus-physics knobs.
+ *
+ * Every slider writes straight to the module store, so a drag is felt on the map while the
+ * cluster is still moving: the canvas rebuilds its simulation from the current positions, which
+ * keeps the motion continuous instead of restarting it from the published layout.
+ */
+function PhysicsControls() {
+  const s = usePhysicsSettings();
+  const dirty = (['attraction', 'repulsion', 'spread', 'halo', 'damping'] as const).some(
+    (k) => s[k] !== DEFAULT_SETTINGS[k],
+  );
+  return (
+    <div style={styles.sections}>
+      <div style={styles.summary}>
+        <span style={styles.muted}>
+          Selecting a node springs its neighbours into a ring around it, evenly spaced, and
+          empties the disc around them of everything unrelated. The selected node is pinned, and
+          clearing the selection returns every node to the position the pipeline computed.
+        </span>
+      </div>
+
+      <Card title="Forces">
+        <label style={styles.row}>
+          <input
+            type="checkbox"
+            checked={s.enabled}
+            onChange={(e) => setPhysicsSettings({ enabled: e.target.checked })}
+          />
+          <span style={styles.rowLabel}>
+            {s.enabled ? 'on — selection moves the map' : 'off — selection only dims the map'}
+          </span>
+        </label>
+        <Slider
+          label="attraction"
+          hint="spring pulling a neighbour in. Under 40 the ring takes seconds to arrive."
+          value={s.attraction}
+          min={5}
+          max={160}
+          step={5}
+          onChange={(attraction) => setPhysicsSettings({ attraction })}
+        />
+        <Slider
+          label="repulsion"
+          hint="antigravity inside the cluster. This is what buys space between labels."
+          value={s.repulsion}
+          min={0}
+          max={600000}
+          step={10000}
+          format={(v) => `${Math.round(v / 1000)}k`}
+          onChange={(repulsion) => setPhysicsSettings({ repulsion })}
+        />
+        <Slider
+          label="ring radius"
+          hint="rest distance from the selected node, before degree widens it."
+          value={s.spread}
+          min={30}
+          max={400}
+          step={10}
+          onChange={(spread) => setPhysicsSettings({ spread })}
+        />
+        <Slider
+          label="clearance"
+          hint="size of the disc emptied of unrelated nodes, in ring radii. 0 leaves them put."
+          value={s.halo}
+          format={(v) => `${(1 + 0.45 * v).toFixed(2)}x ring`}
+          min={0}
+          max={3}
+          step={0.1}
+          onChange={(halo) => setPhysicsSettings({ halo })}
+        />
+        <Slider
+          label="damping"
+          hint="velocity kept per frame. Over 0.85 the ring overshoots and swings back."
+          value={s.damping}
+          min={0.4}
+          max={0.94}
+          step={0.02}
+          format={(v) => v.toFixed(2)}
+          onChange={(damping) => setPhysicsSettings({ damping })}
+        />
+        {dirty && (
+          <button type="button" style={styles.resetButton} onClick={resetPhysicsSettings}>
+            Back to the measured defaults
+          </button>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+function Slider({
+  label,
+  hint,
+  value,
+  min,
+  max,
+  step,
+  format,
+  onChange,
+}: {
+  label: string;
+  hint: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  format?: (v: number) => string;
+  onChange: (v: number) => void;
+}) {
+  return (
+    <div style={styles.slider}>
+      <div style={styles.metric}>
+        <span style={styles.metricLabel}>{label}</span>
+        <span style={styles.metricValue}>{format ? format(value) : Math.round(value)}</span>
+      </div>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        style={styles.range}
+        aria-label={label}
+      />
+      <span style={styles.muted}>{hint}</span>
     </div>
   );
 }
@@ -389,6 +531,19 @@ const styles: Record<string, React.CSSProperties> = {
   warn: { background: 'rgba(243, 156, 18, 0.16)', color: '#f39c12' },
   fail: { background: 'rgba(231, 76, 60, 0.16)', color: '#e74c3c' },
   muted: { fontSize: 11, color: '#7f92ab' },
+  slider: { display: 'flex', flexDirection: 'column', gap: 3 },
+  range: { width: '100%', accentColor: '#87CEEB', cursor: 'pointer' },
+  resetButton: {
+    alignSelf: 'flex-start',
+    marginTop: 4,
+    padding: '4px 10px',
+    fontSize: 11,
+    color: '#dbe4f0',
+    background: '#1d2740',
+    border: '1px solid #33415c',
+    borderRadius: 4,
+    cursor: 'pointer',
+  },
   code: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', color: '#87CEEB' },
   chip: {
     display: 'inline-block',
