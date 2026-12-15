@@ -1,4 +1,5 @@
 import { memo } from 'react';
+import { AuthBar } from '../auth';
 interface FilterBarProps {
   searchQuery: string;
   onSearchChange: (q: string) => void;
@@ -66,6 +67,9 @@ function FilterBarBase({
           );
         })}
       </div>
+
+      {/* In the bar's flow, not floating over it, so the pills wrap before reaching it. */}
+      <AuthBar />
     </div>
   );
 }

@@ -99,7 +99,9 @@ function DetailPanelBase({ node, onClose, noteNames = [] }: DetailPanelProps) {
           ) : (
             <>
               <div style={styles.good}>Saved: {(result.changes || []).join(', ') || 'no change'}</div>
-              {result.commit?.committed ? (
+              {result.source === 'overlay' ? (
+                <div style={styles.note}>saved on the site; reaches the vault and the graph after a sync and publish</div>
+              ) : result.commit?.committed ? (
                 <div style={styles.note}>committed {result.commit.sha}</div>
               ) : result.commit ? (
                 <div style={styles.warn}>not committed — {result.commit.reason}</div>

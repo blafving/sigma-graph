@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
 
 /**
- * Whether this page is being served by a local dev server that can write to the vault.
+ * Whether this page can write notes, and how.
  *
- * On the deployed site `/api/health` does not exist -- the plugin that serves it is
- * `apply: 'serve'`, so it is not in a build -- and the fetch fails or returns the SPA shell.
- * Either way `editable` stays false and no edit affordance is drawn.
+ * - `dev`: a local `vite dev` server whose `/api/*` plugin writes the vault on disk and commits.
+ *   That plugin is `apply: 'serve'`, so it does not exist in a build.
+ * - `overlay`: the deployed site, where Firebase Hosting rewrites `/api/*` and `/_gate/*` to the
+ *   graph-write-gate service on Cloud Run. Edits are saved to its Firestore overlay, not to the
+ *   vault; `gate/pull-overlay.js` brings them into a vault checkout. Editable only when the gate
+ *   says it serves the editor (`/api/health`) *and* you are signed in (`/_gate/whoami`).
  */
 export interface VaultStatus {
   editable: boolean;
+  mode?: 'dev' | 'overlay';
   vault?: string;
   repo?: string;
   branch?: string | null;
@@ -20,10 +24,9 @@ export interface VaultStatus {
 
 /** Ask the server, and return what it said. No state, so it is safe to call anywhere. */
 async function probe(): Promise<VaultStatus> {
-  // Never even ask in a build. import.meta.env.DEV is replaced at build time, so this whole
-  // function collapses to `return { editable: false }` in the bundle -- no request, and so no
-  // 404 logged on every page load of the deployed site, which is what the gate caught.
-  if (!import.meta.env.DEV) return { editable: false };
+  // import.meta.env.DEV is replaced at build time, so a build carries only the gate branch and
+  // a dev server only the plugin branch.
+  if (!import.meta.env.DEV) return probeGate();
   try {
     const r = await fetch('/api/health', { headers: { Accept: 'application/json' } });
     if (!r.ok) return { editable: false };
@@ -32,11 +35,32 @@ async function probe(): Promise<VaultStatus> {
     const ct = r.headers.get('content-type') || '';
     if (!ct.includes('application/json')) return { editable: false };
     const d = await r.json();
-    return d && d.ok ? d : { editable: false };
+    return d && d.ok ? { ...d, mode: 'dev' } : { editable: false };
   } catch {
     return { editable: false };
   }
 }
+
+/** The deployed site: the gate must serve the editor, and you must hold a session. */
+async function probeGate(): Promise<VaultStatus> {
+  const json = async (url: string) => {
+    try {
+      const r = await fetch(url, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+      // Without the Hosting rewrites these paths fall through to the SPA shell with a 200;
+      // only a JSON answer is the gate's.
+      if (!r.ok || !(r.headers.get('content-type') || '').includes('application/json')) return null;
+      return await r.json();
+    } catch {
+      return null;
+    }
+  };
+  const [health, me] = await Promise.all([json('/api/health'), json('/_gate/whoami')]);
+  const editable = Boolean(health && health.ok && health.editable && me && me.email);
+  return editable ? { editable: true, mode: 'overlay' } : { editable: false };
+}
+
+/** Fired by the auth hook when the session changes without a page load (sign-out). */
+export const AUTH_CHANGED_EVENT = 'gate-auth-changed';
 
 export function useVaultStatus() {
   const [status, setStatus] = useState<VaultStatus>({ editable: false });
@@ -45,8 +69,10 @@ export function useVaultStatus() {
 
   useEffect(() => {
     let live = true;
-    probe().then((d) => { if (live) setStatus(d); });
-    return () => { live = false; };
+    const check = () => probe().then((d) => { if (live) setStatus(d); });
+    void check();
+    window.addEventListener(AUTH_CHANGED_EVENT, check);
+    return () => { live = false; window.removeEventListener(AUTH_CHANGED_EVENT, check); };
   }, []);
 
   return { status, recheck };

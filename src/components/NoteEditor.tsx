@@ -56,6 +56,10 @@ export interface SaveResult {
   warnings?: string[];
   commit?: CommitInfo;
   session?: SessionInfo;
+  /** Set by the deployed site's gate: the save went to its overlay, not to the vault. */
+  source?: 'overlay' | 'vault';
+  editedBy?: string | null;
+  updatedAt?: string | null;
 }
 
 interface Props {
@@ -113,7 +117,9 @@ export function NoteEditor({ filePath, noteNames, onClose, onSaved }: Props) {
   // storing "unsaved" would mean writing state from the effect that watches the diff.
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const [lastSave, setLastSave] = useState<{ at: number; commit?: CommitInfo } | null>(null);
+  const [lastSave, setLastSave] = useState<{ at: number; commit?: CommitInfo; overlay?: boolean } | null>(null);
+  // On the deployed site: the note already carries edits saved there and not yet in the vault.
+  const [overlayEdits, setOverlayEdits] = useState<{ by: string | null; at: string | null } | null>(null);
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [adding, setAdding] = useState<Record<string, string>>({});
   // A field where the typed value matches no note. Holding it here rather than adding it is
@@ -137,6 +143,7 @@ export function NoteEditor({ filePath, noteNames, onClose, onSaved }: Props) {
         if (!live) return;
         if (!n.ok) { setError(n.error || 'could not read the note'); return; }
         setNote({ frontmatter: n.frontmatter, body: n.body });
+        if (n.source === 'overlay') setOverlayEdits({ by: n.editedBy ?? null, at: n.updatedAt ?? null });
         setDraft({ fm: { ...n.frontmatter }, body: n.body });
         setSchema(s.ok ? s : null);
       } catch (e) {
@@ -218,7 +225,7 @@ export function NoteEditor({ filePath, noteNames, onClose, onSaved }: Props) {
           return { ...d, fm };
         });
         setFailure(null);
-        setLastSave({ at: Date.now(), commit: r.commit });
+        setLastSave({ at: Date.now(), commit: r.commit, overlay: r.source === 'overlay' });
         if (r.session) setSession(r.session);
       }
       onSaved(r);
@@ -324,10 +331,18 @@ export function NoteEditor({ filePath, noteNames, onClose, onSaved }: Props) {
     }
     if (lastSave) {
       return {
-        text: lastSave.commit?.committed
-          ? `Saved ${sinceLabel(lastSave.at)} · ${lastSave.commit.sha}`
-          : `Saved to disk ${sinceLabel(lastSave.at)}${lastSave.commit?.reason ? ' · not committed' : ''}`,
+        text: lastSave.overlay
+          ? `Saved ${sinceLabel(lastSave.at)} · on the site, not yet in the vault`
+          : lastSave.commit?.committed
+            ? `Saved ${sinceLabel(lastSave.at)} · ${lastSave.commit.sha}`
+            : `Saved to disk ${sinceLabel(lastSave.at)}${lastSave.commit?.reason ? ' · not committed' : ''}`,
         tone: s.statusGood,
+      };
+    }
+    if (overlayEdits) {
+      return {
+        text: `Has site edits not yet in the vault${overlayEdits.at ? ` (last ${overlayEdits.at.slice(0, 10)})` : ''}`,
+        tone: s.statusIdle,
       };
     }
     return { text: 'All changes saved', tone: s.statusIdle };
