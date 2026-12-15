@@ -45,7 +45,9 @@ async function probe(): Promise<VaultStatus> {
 async function probeGate(): Promise<VaultStatus> {
   const json = async (url: string) => {
     try {
-      const r = await fetch(url, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+      // No Accept header: the gate answers JSON anyway, and a static server without the gate
+      // (vite preview, the e2e gate) then serves the SPA shell instead of logging a 404.
+      const r = await fetch(url, { credentials: 'same-origin' });
       // Without the Hosting rewrites these paths fall through to the SPA shell with a 200;
       // only a JSON answer is the gate's.
       if (!r.ok || !(r.headers.get('content-type') || '').includes('application/json')) return null;
@@ -54,8 +56,10 @@ async function probeGate(): Promise<VaultStatus> {
       return null;
     }
   };
-  const [health, me] = await Promise.all([json('/api/health'), json('/_gate/whoami')]);
-  const editable = Boolean(health && health.ok && health.editable && me && me.email);
+  const health = await json('/api/health');
+  if (!(health && health.ok && health.editable)) return { editable: false };
+  const me = await json('/_gate/whoami');
+  const editable = Boolean(me && me.email);
   return editable ? { editable: true, mode: 'overlay' } : { editable: false };
 }
 
