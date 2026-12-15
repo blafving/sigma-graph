@@ -4,6 +4,8 @@ interface StatsBarProps {
   totalNodes: number;
   visibleNodes: number;
   visibleEdges: number;
+  /** Notes with no edge in the current view: the dead dots PAR-88 works down. */
+  isolatedNodes: number;
   zoom: number;
   backendStatus: BackendStatus;
   lastChecked: Date | null;
@@ -14,6 +16,7 @@ export function StatsBar({
   totalNodes,
   visibleNodes,
   visibleEdges,
+  isolatedNodes,
   zoom,
   backendStatus,
   lastChecked,
@@ -33,6 +36,8 @@ export function StatsBar({
         <span>Visible: {visibleNodes}</span>
         <span style={styles.muted}>|</span>
         <span>Edges: {visibleEdges}</span>
+        <span style={styles.muted}>|</span>
+        <span title="Notes in view with no edge">Degree 0: {isolatedNodes}</span>
         <span style={styles.muted}>|</span>
         <span>Types: {typeCount}</span>
         <span style={styles.muted}>|</span>

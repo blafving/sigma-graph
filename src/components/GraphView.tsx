@@ -252,6 +252,7 @@ export function GraphView() {
                 totalNodes={graph.order}
                 visibleNodes={graph.order}
                 visibleEdges={graph.size}
+                isolatedNodes={graph.filterNodes((n) => graph.degree(n) === 0).length}
                 zoom={zoomLevel}
                 backendStatus={backendStatus}
                 lastChecked={lastChecked}
