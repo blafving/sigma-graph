@@ -7,6 +7,9 @@ interface FilterBarProps {
   visibleTypes: Set<string>;
   typeCounts: Map<string, number>;
   onToggleType: (type: string) => void;
+  /** Draw only edges that carry a typed relation, and the notes they join (PAR-95). */
+  typedOnly: boolean;
+  onToggleTypedOnly: () => void;
 }
 
 function FilterBarBase({
@@ -16,6 +19,8 @@ function FilterBarBase({
   visibleTypes,
   typeCounts,
   onToggleType,
+  typedOnly,
+  onToggleTypedOnly,
 }: FilterBarProps) {
   const sortedTypes = Array.from(allTypes).sort();
 
@@ -66,6 +71,19 @@ function FilterBarBase({
             </button>
           );
         })}
+        <button
+          style={{
+            ...styles.pill,
+            background: typedOnly ? 'rgba(218, 165, 32, 0.25)' : 'rgba(50, 50, 70, 0.5)',
+            border: typedOnly ? '1px solid rgba(218, 165, 32, 0.7)' : '1px solid #444',
+            color: typedOnly ? '#f0c95a' : '#888',
+          }}
+          onClick={onToggleTypedOnly}
+          aria-pressed={typedOnly}
+          title="Show only relations that say something (CRITIQUES, EMBODIES, DEPENDS_ON...), hiding MENTIONS and RELATED_TO"
+        >
+          <span style={styles.pillLabel}>{typedOnly ? '✓' : '○'} Typed relations</span>
+        </button>
       </div>
 
       {/* In the bar's flow, not floating over it, so the pills wrap before reaching it. */}

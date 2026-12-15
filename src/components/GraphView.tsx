@@ -27,6 +27,12 @@ import { SettingsCog } from './SettingsPanel';
 import { StatsBar } from './StatsBar';
 import { graphStyles as styles } from './graphStyles';
 
+/** Relations that only say two notes are near each other, not how. */
+const UNTYPED = new Set(['MENTIONS', 'RELATED_TO']);
+function isTyped(relations: unknown): boolean {
+  return Array.isArray(relations) && relations.some((r) => !UNTYPED.has(String(r)));
+}
+
 /**
  * Groups hidden on a cold load. Sources are the material other notes are made of
  * (excerpt chunks alone are a fifth of the map), and reading the graph means reading
@@ -89,6 +95,23 @@ export function GraphView() {
     );
   }, [stats]);
 
+  // PAR-95: the cross-domain claims are a handful of typed edges inside thousands of
+  // MENTIONS/RELATED_TO. With this on, only typed edges and the notes they join are drawn.
+  const [typedOnly, setTypedOnly] = useState(false);
+  const toggleTypedOnly = useCallback(() => setTypedOnly((v) => !v), []);
+  const typedNodes = useMemo(() => {
+    const keep = new Set<string>();
+    if (!typedOnly) return keep;
+    graph.forEachEdge((_e, a, s, t) => {
+      if (isTyped(a.relations)) {
+        keep.add(s);
+        keep.add(t);
+      }
+    });
+    return keep;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [graph, revision, typedOnly]);
+
   const stageWidth = useCallback(() => stageWidthRef.current, []);
 
   const settings = useMemo<Partial<SigmaSettings>>(() => {
@@ -116,6 +139,10 @@ export function GraphView() {
       // everything is spread and `x`/`y` must survive or sigma throws.
       nodeReducer: (node, data) => {
         const out = { ...data };
+        if (typedOnly && !typedNodes.has(node)) {
+          out.hidden = true;
+          return out;
+        }
         const focus = focusOf();
         if (!focus || focus === node || focusRef.current?.neighbours.has(node)) return out;
         out.color = data.dimColor ?? data.color;
@@ -124,6 +151,10 @@ export function GraphView() {
       },
       edgeReducer: (edge, data) => {
         const out = { ...data };
+        if (typedOnly && !isTyped(data.relations)) {
+          out.hidden = true;
+          return out;
+        }
         const focus = focusOf();
         if (!focus || !graph.hasEdge(edge)) return out;
         if (graph.source(edge) === focus || graph.target(edge) === focus) {
@@ -137,7 +168,7 @@ export function GraphView() {
         return out;
       },
     };
-  }, [graph, stageWidth]);
+  }, [graph, stageWidth, typedOnly, typedNodes]);
 
   useEffect(() => {
     const el = stageRef.current;
@@ -208,6 +239,8 @@ export function GraphView() {
             visibleTypes={visibleGroups}
             typeCounts={groupTotals.size ? groupTotals : stats.groups}
             onToggleType={toggleType}
+            typedOnly={typedOnly}
+            onToggleTypedOnly={toggleTypedOnly}
           />
           <SettingsCog />
         </div>
