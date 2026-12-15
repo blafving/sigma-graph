@@ -25,6 +25,8 @@ interface Schema {
   relationFields: Record<string, string>;
   listFields: string[];
   judgementFields: string[];
+  /** The `type:` values the importer recognizes; note_edit.py refuses any other. */
+  types?: string[];
 }
 
 interface Note {
@@ -99,6 +101,11 @@ function diffOps(from: Note, to: Draft, listFields: Set<string>) {
   }
   if (to.body !== from.body) ops.push({ op: 'body', value: to.body });
   return ops;
+}
+
+/** vault_import.type_key: `Competitive_dynamic` and `competitive-dynamic` are one type. */
+function typeKey(v: unknown): string {
+  return String(v ?? '').trim().toLowerCase().replace(/[\s_]+/g, '-').replace(/^-+|-+$/g, '');
 }
 
 function sinceLabel(at: number): string {
@@ -408,6 +415,23 @@ export function NoteEditor({ filePath, noteNames, onClose, onSaved }: Props) {
                     </div>
                   )}
                 </>
+              ) : field === 'type' && schema?.types?.length ? (
+                // A picker, not free text: an unknown type imports as an invented node type
+                // with no group. A note that already carries one keeps it as an option, marked,
+                // so opening the editor does not change it.
+                <select
+                  style={s.input}
+                  value={String(draft.fm[field] ?? '')}
+                  onChange={(e) => setField(field, e.target.value)}
+                >
+                  {!schema.types.includes(typeKey(draft.fm[field])) && (
+                    <option value={String(draft.fm[field] ?? '')}>{String(draft.fm[field] ?? '')} (not a known type)</option>
+                  )}
+                  {schema.types.includes(typeKey(draft.fm[field])) && !schema.types.includes(String(draft.fm[field])) && (
+                    <option value={String(draft.fm[field])}>{String(draft.fm[field])}</option>
+                  )}
+                  {schema.types.map((t) => <option key={t} value={t}>{t}</option>)}
+                </select>
               ) : (
                 <input
                   style={s.input}
