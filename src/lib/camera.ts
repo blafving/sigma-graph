@@ -78,5 +78,12 @@ export function ratioForRadius(
 
 /** Fit the whole graph. */
 export function fitView(sigma: Sigma, duration = DEFAULT_DURATION): void {
-  sigma.getCamera().animatedReset({ duration });
+  const camera = sigma.getCamera();
+  if (duration <= 0) {
+    // Sigma 3 Camera.animate divides elapsed time by duration. A zero-duration
+    // animation can produce NaN when elapsed time is also zero, blanking the canvas.
+    camera.setState({ x: 0.5, y: 0.5, ratio: 1, angle: 0 });
+    return;
+  }
+  camera.animatedReset({ duration });
 }
