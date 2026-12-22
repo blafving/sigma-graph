@@ -31,6 +31,8 @@ export interface V2Node {
   stub?: boolean;
   x?: number | null;
   y?: number | null;
+  /** PAR-92 normalized clocks; structured on the static graph. */
+  time?: unknown;
 }
 
 export interface V2Edge {

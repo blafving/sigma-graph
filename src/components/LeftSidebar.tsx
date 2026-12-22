@@ -2,17 +2,26 @@ import { useState } from 'react';
 import type { DirectedGraph } from 'graphology';
 import { DirectoryTree } from './DirectoryTree';
 import { NodeList } from './NodeList';
+import { Timeline } from './Timeline';
 
 /**
- * The left panel, in one of two views.
+ * The left panel, in one of three views.
  *
  * Folders is the default: the vault's own directory structure, which is how the notes are
  * actually organised and the fastest way to see what the graph is made of. Types is the
  * older view, grouped by node type -- still useful for "show me every Person", and it keeps
  * the per-type visibility toggles close at hand even though the top FilterBar has them too.
+ * Timeline (PAR-92) is the chronological one: every node with a normalized clock, grouped by
+ * what its time is about, so decades and ranges render as spans instead of being dropped.
  */
 
-type View = 'folders' | 'types';
+type View = 'folders' | 'types' | 'timeline';
+
+const VIEW_LABELS: Record<View, string> = {
+  folders: 'Folders',
+  types: 'Types',
+  timeline: 'Timeline',
+};
 
 interface LeftSidebarProps {
   graph: DirectedGraph | null;
@@ -33,7 +42,7 @@ export function LeftSidebar(props: LeftSidebarProps) {
   return (
     <div style={styles.wrap}>
       <div style={styles.switcher}>
-        {(['folders', 'types'] as View[]).map((v) => (
+        {(['folders', 'types', 'timeline'] as View[]).map((v) => (
           <button
             key={v}
             type="button"
@@ -43,7 +52,7 @@ export function LeftSidebar(props: LeftSidebarProps) {
               ...(view === v ? styles.tabActive : null),
             }}
           >
-            {v === 'folders' ? 'Folders' : 'Types'}
+            {VIEW_LABELS[v]}
           </button>
         ))}
       </div>
@@ -58,7 +67,7 @@ export function LeftSidebar(props: LeftSidebarProps) {
             onNodeClick={props.onNodeClick}
             revision={props.revision}
           />
-        ) : (
+        ) : view === 'types' ? (
           <NodeList
             graph={props.graph}
             searchQuery={props.searchQuery}
@@ -69,6 +78,13 @@ export function LeftSidebar(props: LeftSidebarProps) {
             onToggleType={props.onToggleType}
             selectedNode={props.selectedNode}
             onNodeClick={props.onNodeClick}
+          />
+        ) : (
+          <Timeline
+            graph={props.graph}
+            selectedNode={props.selectedNode}
+            onNodeClick={props.onNodeClick}
+            revision={props.revision}
           />
         )}
       </div>

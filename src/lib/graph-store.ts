@@ -82,6 +82,7 @@ export function queryGraph(data: GraphData, q: GraphQuery = {}): V2GraphResponse
     if (n.file_path != null) node.filePath = n.file_path;
     if (n.x != null) node.x = n.x;
     if (n.y != null) node.y = n.y;
+    if (n.time != null) node.time = n.time;
     nodes.push(node);
   }
   nodes.sort((a, b) => b.degree - a.degree || byText(a.name, b.name));

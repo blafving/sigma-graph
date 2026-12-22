@@ -89,6 +89,8 @@ export function buildGraph(data: V2GraphResponse): { graph: DirectedGraph; stats
       degree: n.degree,
       stub: Boolean(n.stub),
       filePath: n.filePath ?? null,
+      // PAR-92 timeline consumes the same normalized clocks as the audit.
+      time: n.time ?? null,
     });
   }
 

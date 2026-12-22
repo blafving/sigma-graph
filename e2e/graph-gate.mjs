@@ -81,6 +81,14 @@ if (!dataRes?.ok) {
 }
 const data = await dataRes.json();
 const ref = queryGraph(data, { limit: 20000 });
+const timedNodes = ref.nodes.filter((n) => Array.isArray(n.time) && n.time.length > 0);
+const clocks = timedNodes.flatMap((n) => n.time);
+const validClocks = clocks.every((c) => c && typeof c === 'object'
+  && ['point', 'decade', 'range', 'era', 'open'].includes(c.kind)
+  && ['subject', 'source', 'note'].includes(c.about)
+  && 'from' in c && 'to' in c && 'confidence' in c);
+check('published graph carries normalized timeline clocks', timedNodes.length > 0 && validClocks,
+  `${timedNodes.length} timed nodes / ${clocks.length} clocks`);
 const positioned = ref.nodes.filter((n) => Number.isFinite(n.x) && Number.isFinite(n.y));
 const ids = new Set(positioned.map((n) => n.id));
 const pairs = new Set(
@@ -151,6 +159,15 @@ try {
   await page.waitForFunction((n) => window.__kg.sigma.getGraph().order === n, expect.nodes, { timeout: 20000 });
   const revealed = await page.evaluate(() => window.__kg.sigma.getGraph().order);
   check('the Source pill brings the transcripts back', revealed === expect.nodes, `${revealed} notes`);
+
+  // PAR-92: the new view must receive the same clocks as the exported graph.
+  await page.getByRole('button', { name: 'Timeline', exact: true }).click();
+  await page.waitForFunction(() => document.body.innerText.includes('SUBJECT TIME'), null, { timeout: 10000 });
+  const timelineText = await page.evaluate(() => document.body.innerText);
+  check('timeline renders subject, source and note clocks',
+    ['SUBJECT TIME', 'SOURCE TIME', 'NOTE TIME'].every((heading) => timelineText.includes(heading)),
+    `${(timelineText.match(/→/g) || []).length} visible spans`);
+  await page.getByRole('button', { name: 'Folders', exact: true }).click();
 
   const live = await page.evaluate(() => {
     const g = window.__kg.sigma.getGraph();
